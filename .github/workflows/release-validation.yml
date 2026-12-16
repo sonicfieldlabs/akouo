@@ -50,8 +50,8 @@ jobs:
 
       - name: Validate portable release
         env:
-          AKOUO_AKOUSMA_WHEEL: vendor/akousma-0.11.3-py3-none-any.whl
-          AKOUO_AKOUSMA_SHA256: 6e52a61cbade26e46d53c0d83bf876b21d85b8d2cd691224aead08597a5ba92e
+          AKOUO_AKOUSMA_WHEEL: vendor/akousma-0.11.4-py3-none-any.whl
+          AKOUO_AKOUSMA_SHA256: 0075d502a35b164e9b3356888887d588ff72fdc327fc26fa6fefd1d8576f0791
         run: ./scripts/validate-release.sh
 
       - name: Install app dependencies

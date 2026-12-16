@@ -43,7 +43,7 @@ EXPECTED_SKILLS=(
 
 while IFS= read -r skill_path; do
   skill=$(basename "$skill_path")
-  if ! printf '%s\n' "${EXPECTED_SKILLS[@]}" | grep -qx "$skill"; then
+  if ! printf '%s\n' "${EXPECTED_SKILLS[@]}" | grep -Fx "$skill" >/dev/null; then
     echo "  ERROR: Unexpected skill folder: $skill"
     ERRORS=$((ERRORS + 1))
   fi
