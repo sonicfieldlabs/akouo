@@ -46,13 +46,26 @@ def load_presets() -> dict[str, Any]:
     return json.loads(presets_path().read_text(encoding="utf-8"))
 
 
+from .auditum_bridge import (  # noqa: E402
+    AKOUO_AUDITUM_PROFILE_ID,
+    agent_report_to_observation_layer,
+    list_listening_modes,
+    listening_profile_orientation,
+    observation_layer_to_akouo_summary,
+)
+
 __all__ = [
+    "AKOUO_AUDITUM_PROFILE_ID",
     "CONTRACT",
     "CONTRACT_VERSION",
     "__version__",
+    "agent_report_to_observation_layer",
+    "list_listening_modes",
+    "listening_profile_orientation",
     "load_manifest",
     "load_presets",
     "manifest_path",
+    "observation_layer_to_akouo_summary",
     "presets_path",
     "root",
     "schema_path",
