@@ -29,6 +29,7 @@ from akouo_contract import (
     observation_layer_to_akouo_summary,
 )
 from akouo_contract.agent_routes import plan_agent_route
+from akouo_contract.listening_profiles import compile_profile, create_document
 from akouo_contract.representations import plan_representation_route
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -1005,3 +1006,278 @@ def test_end_to_end_auditum_pack_and_verify(tmp_path: Path):
         assert summary["profile_id"] == AKOUO_AUDITUM_PROFILE_ID
         assert summary["target_kind"] == expected_kind
         assert summary["claim_permissions"]["heard_allowed"] is False
+
+
+def test_orientation_identifier_rejects_prose_and_non_digest_profile_refs():
+    prose_bytes = (
+        REPO_ROOT / "presets" / "listening-md" / "minimal" / "LISTENING.md"
+    ).read_bytes()
+    sentence_ref = "Attend to the material actually supplied."
+    prose_doc = create_document(
+        prose_bytes,
+        document_id="fixture:doc:prose-ref",
+        revision_ref=sentence_ref,
+        representation_ref="fixture:repr:prose-ref",
+        artifact_ref="fixture:artifact:prose-ref",
+        authors=["fixture-author"],
+        authored_at=T0,
+        terms_ref="fixture:terms",
+        schemas_dir=SCHEMAS_DIR,
+    )
+    prose_profile = compile_profile(prose_doc, prose_bytes, schemas_dir=SCHEMAS_DIR)
+
+    with pytest.raises(ValueError, match="revision_ref"):
+        listening_profile_orientation(prose_profile, schemas_dir=SCHEMAS_DIR)
+
+    with pytest.raises(ValueError, match="revision_ref"):
+        agent_report_to_observation_layer(
+            _example_report(),
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            listening_profile=prose_profile,
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+    valid_profile = json.loads(
+        (REPO_ROOT / "presets" / "listening-md" / "minimal" / "profile.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    non_digest_profile = deepcopy(valid_profile)
+    non_digest_profile["profile_ref"] = "profile:minimal-v1"
+    with pytest.raises(ValueError, match="profile_ref"):
+        listening_profile_orientation(non_digest_profile, schemas_dir=SCHEMAS_DIR)
+
+    mismatched_digest_profile = deepcopy(valid_profile)
+    mismatched_digest_profile["profile_ref"] = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="profile_ref"):
+        listening_profile_orientation(mismatched_digest_profile, schemas_dir=SCHEMAS_DIR)
+
+    for bad_orientation in (
+        {
+            "orientation_sha256": valid_profile["document_sha256"],
+            "profile_ref": "not-a-sha256-digest",
+            "revision_ref": valid_profile["revision_ref"],
+            "content_included": False,
+        },
+        {
+            "orientation_sha256": valid_profile["document_sha256"],
+            "profile_ref": valid_profile["profile_ref"],
+            "revision_ref": sentence_ref,
+            "content_included": False,
+        },
+        {
+            "orientation_sha256": valid_profile["document_sha256"],
+            "profile_ref": valid_profile["profile_ref"],
+            "revision_ref": "a" * 129,
+            "content_included": False,
+        },
+    ):
+        with pytest.raises(ValueError):
+            agent_report_to_observation_layer(
+                _example_report(),
+                parent_ids=[GENESIS_ID],
+                created_at=T0,
+                listening_profile=bad_orientation,
+                schemas_dir=SCHEMAS_DIR,
+            )
+
+
+def test_target_kind_and_second_report_layer_invariants():
+    second_route, second_report = _second_report_route_and_report()
+
+    # Second-report route without explicit report_of_layer_ids must fail closed.
+    for missing_layers in (None, []):
+        with pytest.raises(ValueError, match="report_of_layer_ids"):
+            agent_report_to_observation_layer(
+                second_report,
+                parent_ids=[PRIOR_LAYER_ID],
+                created_at=T1,
+                listening_mode="memory-lineage-listening",
+                route=second_route,
+                report_of_layer_ids=missing_layers,
+                schemas_dir=SCHEMAS_DIR,
+            )
+
+    # Standalone report with non-empty report_of_refs also requires report_of_layer_ids.
+    with pytest.raises(ValueError, match="report_of_layer_ids"):
+        agent_report_to_observation_layer(
+            second_report,
+            parent_ids=[PRIOR_LAYER_ID],
+            created_at=T1,
+            listening_mode="memory-lineage-listening",
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+    # Representation route must reject report_of_layer_ids and non-empty report_of_refs.
+    rep_route, rep_report = _representation_route_and_report()
+    with pytest.raises(ValueError, match="representation-route/v1"):
+        agent_report_to_observation_layer(
+            rep_report,
+            parent_ids=[GENESIS_ID],
+            created_at=T2,
+            route=rep_route,
+            report_of_layer_ids=[PRIOR_LAYER_ID],
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+    rep_report_with_refs = deepcopy(rep_report)
+    rep_report_with_refs["report_of_refs"] = ["record:prior"]
+    with pytest.raises(ValueError, match="representation-route/v1"):
+        agent_report_to_observation_layer(
+            rep_report_with_refs,
+            parent_ids=[GENESIS_ID],
+            created_at=T2,
+            route=rep_route,
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+    # First-order report with empty report_of_refs must reject ungrounded report_of_layer_ids.
+    with pytest.raises(ValueError, match="report_of_refs"):
+        agent_report_to_observation_layer(
+            _example_report(),
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            report_of_layer_ids=[PRIOR_LAYER_ID],
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+
+def test_agent_route_report_binding_enforced():
+    second_route, second_report = _second_report_route_and_report()
+
+    # Mismatched listener_id against retained route is rejected fail-closed.
+    wrong_listener = deepcopy(second_report)
+    wrong_listener["listener_id"] = "agent:other-listener"
+    with pytest.raises(ValueError, match="listener_id"):
+        agent_report_to_observation_layer(
+            wrong_listener,
+            parent_ids=[PRIOR_LAYER_ID],
+            created_at=T1,
+            listening_mode="memory-lineage-listening",
+            route=second_route,
+            report_of_layer_ids=[PRIOR_LAYER_ID],
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+    # Unresolved evidence_refs outside route scope is rejected fail-closed.
+    unrelated_evidence = deepcopy(second_report)
+    unrelated_evidence["features"][0]["claim"]["evidence_refs"] = ["evidence:unrelated"]
+    with pytest.raises(ValueError, match="unresolved"):
+        agent_report_to_observation_layer(
+            unrelated_evidence,
+            parent_ids=[PRIOR_LAYER_ID],
+            created_at=T1,
+            listening_mode="memory-lineage-listening",
+            route=second_route,
+            report_of_layer_ids=[PRIOR_LAYER_ID],
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+    # Missing required undetermined claim when route requires it is rejected.
+    no_undetermined = deepcopy(second_report)
+    no_undetermined["features"] = [no_undetermined["features"][0]]
+    with pytest.raises(ValueError, match="undetermined"):
+        agent_report_to_observation_layer(
+            no_undetermined,
+            parent_ids=[PRIOR_LAYER_ID],
+            created_at=T1,
+            listening_mode="memory-lineage-listening",
+            route=second_route,
+            report_of_layer_ids=[PRIOR_LAYER_ID],
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+    # Beyond route with a measured feature enforces measurement_refs binding.
+    access = json.loads(
+        (REPO_ROOT / "tests" / "fixtures" / "spectral-access.json").read_text(encoding="utf-8")
+    )
+    spectral = json.loads(
+        (REPO_ROOT / "examples" / "extended-spectrum-request-example.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    beyond_req = json.loads(
+        (REPO_ROOT / "examples" / "agent-route-request-example.json").read_text(encoding="utf-8")
+    )
+    beyond_req.update(profile="beyond", requested_categories=["measured"])
+    beyond_route = plan_agent_route(
+        beyond_req,
+        access,
+        validate_access=Mock(return_value=[]),
+        spectral_request=spectral,
+        schemas_dir=SCHEMAS_DIR,
+        manifest_path=REPO_ROOT / "agent-routes.manifest.json",
+    )
+    assert beyond_route["decision"]["outcome"] == "proceed"
+
+    beyond_report = {
+        "contract": "akouo/agent-report/v0.1",
+        "report_id": beyond_req["report_id"],
+        "listener_id": beyond_req["listener_id"],
+        "listening_pass_id": beyond_req["listening_pass_id"],
+        "subject_ref": beyond_req["relation"]["ref"],
+        "input_refs": deepcopy(beyond_req["input_refs"]),
+        "apparatus_ref": beyond_req["apparatus_ref"],
+        "report_format": "structured",
+        "recipients": deepcopy(beyond_req["recipients"]),
+        "report_of_refs": deepcopy(beyond_req["report_of_refs"]),
+        "features": [
+            {
+                "feature_id": "feature:band-energy",
+                "namespace": "akouo.spectral",
+                "name": "band-energy",
+                "category": "measured",
+                "claim": {
+                    "claim_id": "claim:band-energy",
+                    "statement": "Measured band energy from separately validated measurement output.",
+                    "confidence": "high",
+                    "source": "dsp",
+                    "evidence_refs": ["measurement:result"],
+                    "listening_pass_id": beyond_req["listening_pass_id"],
+                },
+                "value": {"status": "known", "value": 42, "unit": "Hz"},
+            },
+            {
+                "feature_id": "feature:unknown",
+                "namespace": "akouo.spectral",
+                "name": "unobserved-band",
+                "category": "undetermined",
+                "claim": {
+                    "claim_id": "claim:unknown",
+                    "statement": "Features outside the validated band remain undetermined.",
+                    "confidence": "undetermined",
+                    "source": "model",
+                    "evidence_refs": [beyond_req["input_refs"][0]],
+                    "listening_pass_id": beyond_req["listening_pass_id"],
+                },
+                "value": {"status": "unknown", "reason": "Outside declared band."},
+            },
+        ],
+        "limitations": ["Synthetic beyond-band route test."],
+    }
+
+    with pytest.raises(ValueError, match="unresolved|measurement"):
+        agent_report_to_observation_layer(
+            beyond_report,
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            listening_mode="agent-native-listening",
+            route=beyond_route,
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+    beyond_layer = agent_report_to_observation_layer(
+        beyond_report,
+        parent_ids=[GENESIS_ID],
+        created_at=T0,
+        listening_mode="agent-native-listening",
+        route=beyond_route,
+        measurement_refs=["measurement:result"],
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_layer(beyond_layer)
+    assert beyond_layer["target_kind"] == "media"
+    assert beyond_layer["claim_permissions"]["measured_allowed"] is True
+    assert beyond_layer["claim_permissions"]["heard_allowed"] is False

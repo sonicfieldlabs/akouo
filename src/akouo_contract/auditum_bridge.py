@@ -20,6 +20,7 @@ from typing import Any
 
 from . import load_manifest
 from .agent_report import agent_report_errors
+from .agent_routes import agent_route_report_errors
 from .validation import contract_errors, nonfinite
 
 AKOUO_AUDITUM_PROFILE_ID = "org.sonicfieldlabs.akouo/1"
@@ -27,6 +28,7 @@ AUDITUM_LAYER_SCHEMA = "auditum.layer/1"
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _SHA256_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_REVISION_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._/@+-]{0,127}$")
 _MEDIA_REF_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 _RFC3339_UTC_RE = re.compile(
     r"^(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"
@@ -110,6 +112,20 @@ def _check_str(value: Any, name: str, *, min_len: int = 1, max_len: int | None =
 def _check_sha256_hex(value: Any, name: str) -> str:
     if not isinstance(value, str) or not _SHA256_HEX_RE.fullmatch(value):
         raise ValueError(f"{name}: expected 64-character lowercase hex SHA-256 digest")
+    return value
+
+
+def _check_profile_ref(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not _SHA256_REF_RE.fullmatch(value):
+        raise ValueError(f"{name}: expected sha256:<64 lowercase hex> profile digest reference")
+    return value
+
+
+def _check_revision_ref(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not _REVISION_REF_RE.fullmatch(value):
+        raise ValueError(
+            f"{name}: expected bounded opaque revision identifier without whitespace"
+        )
     return value
 
 
@@ -279,15 +295,20 @@ def listening_profile_orientation(profile: Any, *, schemas_dir: Path | None = No
     """Extract digest-only orientation metadata from an akouo/listening-profile/v1 profile.
 
     Validates ``profile`` against the bundled ``listening-profile`` schema and
-    never includes raw ``LISTENING.md`` prose.
+    requires opaque digest/revision identifiers so raw ``LISTENING.md`` prose
+    cannot leak through identifier fields.
     """
     errors = contract_errors("listening-profile", profile, schemas_dir=schemas_dir)
     if errors:
         raise ValueError("; ".join(errors))
+    profile_ref = _check_profile_ref(profile["profile_ref"], "listening_profile.profile_ref")
+    if profile_ref != f"sha256:{profile['sha256']}":
+        raise ValueError("listening_profile.profile_ref: must match profile sha256 digest")
+    revision_ref = _check_revision_ref(profile["revision_ref"], "listening_profile.revision_ref")
     return {
         "orientation_sha256": profile["document_sha256"],
-        "profile_ref": profile["profile_ref"],
-        "revision_ref": profile["revision_ref"],
+        "profile_ref": profile_ref,
+        "revision_ref": revision_ref,
         "content_included": False,
     }
 
@@ -305,8 +326,12 @@ def _coerce_listening_profile(profile: Any, *, schemas_dir: Path | None = None) 
             "orientation_sha256": _check_sha256_hex(
                 profile["orientation_sha256"], "listening_profile.orientation_sha256"
             ),
-            "profile_ref": _check_str(profile["profile_ref"], "listening_profile.profile_ref"),
-            "revision_ref": _check_str(profile["revision_ref"], "listening_profile.revision_ref"),
+            "profile_ref": _check_profile_ref(
+                profile["profile_ref"], "listening_profile.profile_ref"
+            ),
+            "revision_ref": _check_revision_ref(
+                profile["revision_ref"], "listening_profile.revision_ref"
+            ),
             "content_included": False,
         }
     raise ValueError(
@@ -349,6 +374,7 @@ def agent_report_to_observation_layer(
     telemetry: dict[str, Any] | None = None,
     listening_profile: dict[str, Any] | None = None,
     reading_convention: dict[str, Any] | None = None,
+    measurement_refs: Sequence[str] | None = None,
     listener_type: str = "model",
     listener_label: str | None = None,
     summary: str | None = None,
@@ -380,10 +406,29 @@ def agent_report_to_observation_layer(
     if listener_label is not None:
         listener["label"] = _check_str(listener_label, "listener_label", min_len=1, max_len=256)
 
+    validated_measurement_refs: list[str] | None = None
+    if measurement_refs is not None:
+        if (
+            isinstance(measurement_refs, (str, bytes))
+            or not isinstance(measurement_refs, Sequence)
+            or any(not isinstance(ref, str) or not ref for ref in measurement_refs)
+        ):
+            raise ValueError("measurement_refs: expected a sequence of nonempty strings")
+        validated_measurement_refs = list(measurement_refs)
+
     route_contract: str | None = None
     validated_route: dict[str, Any] | None = None
     if route is not None:
         route_contract, validated_route = _validate_route(route, schemas_dir=schemas_dir)
+        if route_contract == "akouo/agent-route/v0.1":
+            binding_errors = agent_route_report_errors(
+                report,
+                validated_route,
+                measurement_refs=validated_measurement_refs,
+                schemas_dir=schemas_dir,
+            )
+            if binding_errors:
+                raise ValueError("route binding: " + "; ".join(binding_errors))
 
     valid_modes = set(list_listening_modes(manifest_path=manifest_path))
     effective_mode = listening_mode
@@ -403,17 +448,39 @@ def agent_report_to_observation_layer(
     else:
         claim_permissions = {"heard_allowed": False}
 
-    # Resolve second-report targets and target_kind.
+    # Resolve second-report targets and target_kind consistently.
     validated_report_of_layers: list[str] = []
     if report_of_layer_ids is not None:
         validated_report_of_layers = _check_sha256_ref_list(
             report_of_layer_ids, "report_of_layer_ids", min_items=0
         )
-    if validated_report_of_layers:
-        target_kind = "layer"
-    elif route_contract == "akouo/representation-route/v1":
+    has_report_of_refs = bool(report["report_of_refs"])
+    is_second_report_route = (
+        route_contract == "akouo/agent-route/v0.1"
+        and validated_route is not None
+        and validated_route["request"]["profile"] == "second_report"
+    )
+    if route_contract == "akouo/representation-route/v1":
+        if validated_report_of_layers:
+            raise ValueError(
+                "report_of_layer_ids is not permitted for an akouo/representation-route/v1 route"
+            )
+        if has_report_of_refs:
+            raise ValueError(
+                "report_of_refs must be empty for an akouo/representation-route/v1 route"
+            )
         target_kind = "representation"
+    elif has_report_of_refs or is_second_report_route:
+        if not validated_report_of_layers:
+            raise ValueError(
+                "report_of_layer_ids is required when report_of_refs is non-empty or route profile is 'second_report'"
+            )
+        target_kind = "layer"
     else:
+        if validated_report_of_layers:
+            raise ValueError(
+                "report_of_layer_ids requires non-empty report_of_refs on the agent report"
+            )
         target_kind = "media"
 
     # Resolve context_policy and context_layer_ids.
