@@ -14,15 +14,16 @@ This public release contains the portable AKOÚŌ skills, router, command defini
 
 Official public repository: <https://github.com/sonicfieldlabs/akouo>. Current source contract: `v0.10`.
 
-The `akouo-contract` Python distribution (`0.13.2`; reference app `0.9.3`; see
+The `akouo-contract` Python distribution (`0.14.0`; reference app `0.9.3`; see
 [CHANGELOG.md](CHANGELOG.md) for release history) packages this repository's
 canonical skills, commands, presets, schemas, and manifest for Oída and other
 local agent hosts as a GitHub wheel and source archive (not on PyPI). It carries
 the listening router as code (`akouo_contract.router`: the reference heuristic
 with parity to the TypeScript reference app, sentence-aware negation handling,
-and account routing for re-listening) alongside the `akouo/v0.10` default and
-opt-in representation routing. No skill fork is created inside a host
-application.
+and account routing for re-listening), the `auditum/1` `v1.0-draft3`
+interoperability bridge (`akouo_contract.auditum_bridge`), the `akouo/v0.10`
+default, and opt-in representation routing. No skill fork is created inside a
+host application.
 
 The package version, the default protocol `akouo/v0.10`, and Oída's retained
 `akouo/v0.9` host profile are distinct bindings; hosts must name the profile
@@ -60,6 +61,50 @@ and legacy Covenant parser. Consumer installation and runtime adapters are
 pending. See [file lifecycle](docs/listening-profiles.md) for the grammar,
 authority boundary, gates, and Earworm binding adapter.
 
+## Auditum Record (`.auditum`) Interoperability
+
+`akouo_contract` bridges AKOÚŌ's structured listening contracts directly to
+[Auditum Record](https://github.com/sonicfieldlabs/auditum-record) (`auditum/1`
+`v1.0-draft3` / `auditum 0.3.0`) under the reverse-DNS profile namespace
+`org.sonicfieldlabs.akouo/1`. All bridge helpers validate AKOÚŌ inputs offline
+against the packaged schemas, keep `auditum` optional at runtime, never invoke
+a model, and never inline raw `LISTENING.md` prose.
+
+- **`org.sonicfieldlabs.akouo/1` & `mode_frame`**:
+  `agent_report_to_observation_layer()` converts a validated
+  `akouo/agent-report/v0.1` report (with optional route, orientation digest,
+  rendition, apparatus, and telemetry) into an `auditum.layer/1` `observation`
+  layer with `heard_allowed: false` enforced. Every one of the 17 AKOÚŌ
+  listening modes maps cleanly via `MODE_TO_ACOULOGICAL_FAMILY` and
+  `listening_mode_to_mode_frame()` to a structured `mode_frame` (`family`,
+  `mode_id`, `role`, `skill_ref`) across the 5 vendor-neutral Acoulogical
+  Families (`perceptual_morphological`, `signal_material_machine`,
+  `semantic_vocal_symbolic`, `ecological_mediated_lineage`,
+  `critical_evidentiary_sovereign`), alongside `sonic_register`,
+  `auditory_scales`, `evidence_level`, and canonical `tiers[].category` tags
+  (including `undetermined_limits` whenever `must_include_undetermined` is
+  active). `observation_layer_to_akouo_summary()` reads these layers back into
+  a structured AKOÚŌ summary.
+- **`auditum.policy/1`**: `listening_profile_to_auditum_policy()` compiles an
+  `akouo/listening-profile/v1` profile or raw `LISTENING.md` document
+  deterministically into a prose-free `auditum.policy/1` document
+  (`source_document_sha256`, byte-range `commitment_spans[]`, structured
+  `constraints`) plus its standalone RFC 8785 JCS `policy_profile_sha256`,
+  ready for `auditum.verify(..., policies=[...])` or a `policy_constraints`
+  disclosure capsule.
+- **Core `route_decision` (coded silence)**:
+  `route_decision_to_governance_layer()` maps an AKOÚŌ `route-decision`
+  record (or an `akouo/agent-route/v0.1` result, including abstentions and
+  refusals) directly to an `auditum.layer/1` `governance` layer with
+  `subtype: "route_decision"`, recording accountable gate outcomes without
+  fabricating an `observation`.
+- **Tier 2 `auditum.acoulogy/1`**: `ensemble_to_acoulogy_extension()` maps a
+  validated AKOÚŌ `ensemble` (`plural_listening` vs. `ear_swarm` with
+  attributable `influence_edges`) and optional acoulogical descriptors
+  (`clocks`, `apertures`, `mediations`, `risks`, `morphology`,
+  `cross_scale_relations`, `human_projections`) into a schema-valid
+  `auditum.acoulogy/1` extension payload for causal DAG verification.
+
 ## Version Status
 
 - `v0.10` adopts `agent-native-listening`, host-validated native-evidence and
@@ -91,6 +136,7 @@ Each project's current release is on [listening.md's Stack page](https://listeni
 | [Algophony](https://github.com/sonicfieldlabs/algophony) | Uses the listening contract for generation supervision, evaluation, and research workflows. |
 | [GERM](https://github.com/sonicfieldlabs/germ) | Optional cultivation owner; exact selected environment and protocol compatibility require their own qualification. |
 | [ORAM](https://github.com/sonicfieldlabs/oram) | ORAM audio can be passed to any AKOÚŌ host; ORAM does not embed the contract directly. |
+| [Auditum Record](https://github.com/sonicfieldlabs/auditum-record) | `akouo_contract` bridges agent reports, `mode_frame`, `LISTENING.md` policies (`auditum.policy/1`), `route_decision` governance layers, and `auditum.acoulogy/1` ensembles to `auditum/1` `v1.0-draft3` under `org.sonicfieldlabs.akouo/1`. |
 
 ## Core Idea
 

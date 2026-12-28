@@ -1,5 +1,41 @@
 # Changelog
 
+## akouo-contract 0.14.0 (app 0.9.3) — 2026-12-28
+
+- Upgraded `akouo_contract.auditum_bridge` for full `auditum/1` `v1.0-draft3`
+  (`auditum 0.3.0`) interoperability while keeping `auditum` optional at
+  runtime and preserving backward compatibility with existing callers:
+  - Mapped all 17 AKOÚŌ listening modes to the 5 vendor-neutral Acoulogical
+    Families (`perceptual_morphological`, `signal_material_machine`,
+    `semantic_vocal_symbolic`, `ecological_mediated_lineage`,
+    `critical_evidentiary_sovereign`) via `MODE_TO_ACOULOGICAL_FAMILY` and
+    `listening_mode_to_mode_frame()`, emitting structured `mode_frame`
+    (`family`, `mode_id`, `role`, `skill_ref`) alongside `listening_mode`.
+  - Extended `agent_report_to_observation_layer()` to emit `sonic_register`,
+    `auditory_scales`, `evidence_level`, categorized `tiers[]` across the 16
+    canonical `tier.category` values (including `undetermined_limits` whenever
+    `must_include_undetermined` is active), optional `clock_domain`,
+    `policy_layer_ids`, `listener_role`, `time_basis="media_sample"`,
+    `apparatus.substrate` / `apparatus.known_blind_spots`, and optional
+    `acoulogy_ext`.
+  - Added `listening_profile_to_auditum_policy()` to compile AKOÚŌ
+    `listening-controls-v1` profiles and `LISTENING.md` documents
+    deterministically into schema-valid `auditum.policy/1` documents
+    (`source_document_sha256`, byte-range `commitment_spans[]`, machine
+    `constraints`, zero inlined prose) plus standalone RFC 8785 JCS
+    `policy_profile_sha256`.
+  - Added `route_decision_to_governance_layer()` to map AKOÚŌ
+    `route-decision` records (and `akouo/agent-route/v0.1` results) directly
+    to Core `governance` (`subtype: "route_decision"`) layers for accountable
+    coded silence.
+  - Added `ensemble_to_acoulogy_extension()` to map validated AKOÚŌ
+    `ensemble` declarations (`plural_listening` vs. `ear_swarm` with
+    attributable `influence_edges`) into schema-valid Tier 2
+    `auditum.acoulogy/1` payloads.
+- Exported all new Auditum bridge helpers and constants from `akouo_contract`
+  and documented `.auditum` interoperability in `README.md` and
+  `SYSTEM_GUIDE.md`. Contract `akouo/v0.10` is unchanged.
+
 ## akouo-contract 0.13.2 (app 0.9.3) — 2026-12-01
 
 - Hoisted `names_only_absences` / `namesOnlyAbsences` out of the per-rule loop

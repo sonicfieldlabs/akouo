@@ -22,11 +22,22 @@ from akousma.representations import (
 )
 import akouo_contract
 from akouo_contract import (
+    ACOULOGICAL_FAMILIES,
     AKOUO_AUDITUM_PROFILE_ID,
+    AUDITUM_ACOULOGY_PROFILE_ID,
+    AUDITUM_ACOULOGY_SCHEMA,
+    AUDITUM_LAYER_SCHEMA,
+    AUDITUM_POLICY_SCHEMA,
+    CANONICAL_TIER_CATEGORIES,
+    MODE_TO_ACOULOGICAL_FAMILY,
     agent_report_to_observation_layer,
+    ensemble_to_acoulogy_extension,
     list_listening_modes,
+    listening_mode_to_mode_frame,
     listening_profile_orientation,
+    listening_profile_to_auditum_policy,
     observation_layer_to_akouo_summary,
+    route_decision_to_governance_layer,
 )
 from akouo_contract.agent_routes import plan_agent_route
 from akouo_contract.listening_profiles import compile_profile, create_document
@@ -64,12 +75,16 @@ def _load_auditum_module():
     return None
 
 
-def _load_auditum_layer_validator() -> Draft202012Validator | None:
+def _load_auditum_schema_validator(name: str) -> Draft202012Validator | None:
     candidates: list[Path] = []
-    env_schema = os.environ.get("AUDITUM_LAYER_SCHEMA")
-    if env_schema:
-        candidates.append(Path(env_schema))
-    candidates.append(REPO_ROOT.parent / "auditum-record" / "schemas" / "v1" / "layer.schema.json")
+    if name == "layer":
+        env_schema = os.environ.get("AUDITUM_LAYER_SCHEMA")
+        if env_schema:
+            candidates.append(Path(env_schema))
+    env_dir = os.environ.get("AUDITUM_SCHEMAS_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir) / f"{name}.schema.json")
+    candidates.append(REPO_ROOT.parent / "auditum-record" / "schemas" / "v1" / f"{name}.schema.json")
     for candidate in candidates:
         if candidate.is_file():
             schema = json.loads(candidate.read_text(encoding="utf-8"))
@@ -77,22 +92,46 @@ def _load_auditum_layer_validator() -> Draft202012Validator | None:
     auditum_mod = _load_auditum_module()
     if auditum_mod is not None:
         schemas_mod = importlib.import_module("auditum._schemas")
-        return Draft202012Validator(schemas_mod.SCHEMAS["layer"])
+        if name in schemas_mod.SCHEMAS:
+            return Draft202012Validator(schemas_mod.SCHEMAS[name])
     return None
 
 
-def _assert_valid_auditum_layer(layer: dict) -> None:
-    validator = _load_auditum_layer_validator()
+def _load_auditum_layer_validator() -> Draft202012Validator | None:
+    return _load_auditum_schema_validator("layer")
+
+
+def _assert_valid_auditum_schema(name: str, obj: dict) -> None:
+    validator = _load_auditum_schema_validator(name)
     if validator is not None:
         errors = [
             f"{'/'.join(str(p) for p in err.path) or '<root>'}: {err.message}"
-            for err in validator.iter_errors(layer)
+            for err in validator.iter_errors(obj)
         ]
-        assert errors == [], f"layer.schema.json rejected layer: {errors}"
+        assert errors == [], f"{name}.schema.json rejected object: {errors}"
+
+
+def _assert_valid_auditum_layer(layer: dict) -> None:
+    _assert_valid_auditum_schema("layer", layer)
     auditum_mod = _load_auditum_module()
     if auditum_mod is not None:
         schema_mod = importlib.import_module("auditum.schema")
         schema_mod.validate(layer, "layer", auditum_mod.AUDITUM_E_INVALID_LAYER)
+
+
+def _assert_valid_auditum_policy(policy_doc: dict) -> None:
+    _assert_valid_auditum_schema("policy", policy_doc)
+    auditum_mod = _load_auditum_module()
+    if auditum_mod is not None:
+        auditum_mod.validate_policy(policy_doc)
+
+
+def _assert_valid_auditum_acoulogy(acoulogy_doc: dict) -> None:
+    _assert_valid_auditum_schema("acoulogy", acoulogy_doc)
+    auditum_mod = _load_auditum_module()
+    if auditum_mod is not None:
+        schema_mod = importlib.import_module("auditum.schema")
+        schema_mod.validate(acoulogy_doc, "acoulogy", auditum_mod.AUDITUM_E_INVALID_LAYER)
 
 
 def _example_report() -> dict:
@@ -270,12 +309,30 @@ def _representation_route_and_report() -> tuple[dict, dict]:
 
 
 def test_exports_and_canonical_listening_modes():
+    assert akouo_contract.__version__ == "0.14.0"
     assert AKOUO_AUDITUM_PROFILE_ID == "org.sonicfieldlabs.akouo/1"
+    assert AUDITUM_LAYER_SCHEMA == "auditum.layer/1"
+    assert AUDITUM_POLICY_SCHEMA == "auditum.policy/1"
+    assert AUDITUM_ACOULOGY_SCHEMA == "auditum.acoulogy/1"
+    assert AUDITUM_ACOULOGY_PROFILE_ID == "auditum.acoulogy/1"
+    assert len(ACOULOGICAL_FAMILIES) == 5
+    assert len(CANONICAL_TIER_CATEGORIES) == 16
     for name in (
+        "ACOULOGICAL_FAMILIES",
         "AKOUO_AUDITUM_PROFILE_ID",
+        "AUDITUM_ACOULOGY_PROFILE_ID",
+        "AUDITUM_ACOULOGY_SCHEMA",
+        "AUDITUM_LAYER_SCHEMA",
+        "AUDITUM_POLICY_SCHEMA",
+        "CANONICAL_TIER_CATEGORIES",
+        "MODE_TO_ACOULOGICAL_FAMILY",
         "list_listening_modes",
+        "listening_mode_to_mode_frame",
         "listening_profile_orientation",
+        "listening_profile_to_auditum_policy",
         "agent_report_to_observation_layer",
+        "route_decision_to_governance_layer",
+        "ensemble_to_acoulogy_extension",
         "observation_layer_to_akouo_summary",
     ):
         assert name in akouo_contract.__all__
@@ -283,6 +340,8 @@ def test_exports_and_canonical_listening_modes():
 
     modes = list_listening_modes()
     assert len(modes) == 17
+    assert set(MODE_TO_ACOULOGICAL_FAMILY) == set(modes)
+    assert set(MODE_TO_ACOULOGICAL_FAMILY.values()) == set(ACOULOGICAL_FAMILIES)
     assert "signal-inspection-listening" in modes
     assert "agent-native-listening" in modes
     assert "memory-lineage-listening" in modes
@@ -478,8 +537,21 @@ def test_second_report_observation_layer():
         "inferred_allowed": True,
         "interpreted_allowed": True,
         "speculative_allowed": False,
+        "must_include_undetermined": True,
     }
-    assert "must_include_undetermined" not in layer["claim_permissions"]
+    assert layer["mode_frame"] == {
+        "family": "ecological_mediated_lineage",
+        "mode_id": "memory-lineage-listening",
+        "role": "primary",
+        "skill_ref": "akouo/v0.10/skills/memory-lineage-listening",
+    }
+    assert layer["sonic_register"] == "symbolic_inscribed"
+    assert layer["evidence_level"] == "second_order_report"
+    assert layer["auditory_scales"] == ["long_duration"]
+    assert {tier["name"]: tier["category"] for tier in layer["tiers"]} == {
+        "akouo.lineage": "memory_lineage",
+        "akouo.lineage.undetermined": "undetermined_limits",
+    }
     assert layer["ext"][AKOUO_AUDITUM_PROFILE_ID]["report_of_refs"] == ["record:retained"]
     assert layer["ext"][AKOUO_AUDITUM_PROFILE_ID]["route"]["profile"] == "second_report"
 
@@ -1330,3 +1402,993 @@ def test_agent_route_report_binding_enforced():
     assert beyond_layer["target_kind"] == "media"
     assert beyond_layer["claim_permissions"]["measured_allowed"] is True
     assert beyond_layer["claim_permissions"]["heard_allowed"] is False
+
+
+# ---------------------------------------------------------------------------
+# Auditum v1.0-draft3 (0.3.0) tests: mode_frame, policy, route_decision, acoulogy
+# ---------------------------------------------------------------------------
+
+def test_all_17_modes_map_to_five_acoulogical_families_and_mode_frame():
+    expected_families = {
+        "perceptual_morphological": {
+            "acoulogical-object-listening",
+            "musical-aesthetic-listening",
+            "embodied-affective-listening",
+            "audiovisual-scenic-listening",
+        },
+        "signal_material_machine": {
+            "signal-inspection-listening",
+            "material-event-listening",
+            "agent-native-listening",
+        },
+        "semantic_vocal_symbolic": {
+            "voice-speech-listening",
+            "symbolic-fictional-listening",
+        },
+        "ecological_mediated_lineage": {
+            "ecological-posthuman-listening",
+            "transductive-media-listening",
+            "memory-lineage-listening",
+        },
+        "critical_evidentiary_sovereign": {
+            "forensic-archival-listening",
+            "critical-political-listening",
+            "accessibility-normative-listening",
+            "corpus-listening",
+            "sovereign-listening",
+        },
+    }
+    assert sum(len(v) for v in expected_families.values()) == 17
+
+    auditum_mod = _load_auditum_module()
+    manifest_mod = importlib.import_module("auditum.manifest") if auditum_mod is not None else None
+
+    report = _example_report()
+    for family, modes in expected_families.items():
+        for mode in sorted(modes):
+            assert MODE_TO_ACOULOGICAL_FAMILY[mode] == family
+            frame = listening_mode_to_mode_frame(
+                mode,
+                role="primary",
+                submodes=["reduced-pass"],
+                causal_situation="acousmatic_contextual",
+                tradition="algorithmic-acoulogy",
+            )
+            assert frame == {
+                "family": family,
+                "mode_id": mode,
+                "role": "primary",
+                "skill_ref": f"akouo/v0.10/skills/{mode}",
+                "submodes": ["reduced-pass"],
+                "causal_situation": "acousmatic_contextual",
+                "tradition": "algorithmic-acoulogy",
+            }
+            if manifest_mod is not None:
+                assert manifest_mod.unsafe_text(frame["skill_ref"]) is False
+
+            layer = agent_report_to_observation_layer(
+                report,
+                parent_ids=[GENESIS_ID],
+                created_at=T0,
+                listening_mode=mode,
+            )
+            _assert_valid_auditum_layer(layer)
+            assert layer["listening_mode"] == mode
+            assert layer["mode_frame"]["family"] == family
+            assert layer["mode_frame"]["mode_id"] == mode
+            assert layer["mode_frame"]["skill_ref"] == f"akouo/v0.10/skills/{mode}"
+            assert layer["mode_frame"]["role"] in {
+                "solo",
+                "primary",
+                "secondary",
+                "corrective",
+                "comparative",
+                "archival",
+                "governance",
+                "other",
+            }
+            summary = observation_layer_to_akouo_summary(layer)
+            assert summary["mode_frame"] == layer["mode_frame"]
+            assert summary["acoulogical_family"] == family
+
+    # Explicit mode_frame conflicts fail closed.
+    with pytest.raises(ValueError, match="mode_frame.family"):
+        agent_report_to_observation_layer(
+            report,
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            listening_mode="signal-inspection-listening",
+            mode_frame={"family": "perceptual_morphological"},
+        )
+    with pytest.raises(ValueError, match="mode_frame.mode_id"):
+        agent_report_to_observation_layer(
+            report,
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            listening_mode="signal-inspection-listening",
+            mode_frame={"family": "signal_material_machine", "mode_id": "material-event-listening"},
+        )
+    with pytest.raises(ValueError, match="listening_mode"):
+        listening_mode_to_mode_frame("akouo-router")
+
+
+def test_draft3_observation_fields_and_16_tier_categories():
+    report = _example_report()
+    report["features"] = [
+        {
+            "feature_id": f"feature:{idx}",
+            "namespace": f"ns.{cat}",
+            "name": f"metric-{cat}",
+            "category": "undetermined" if cat == "undetermined_limits" else "measured",
+            "claim": {
+                "claim_id": f"claim:{idx}",
+                "statement": f"Structured feature in category {cat}.",
+                "confidence": "undetermined" if cat == "undetermined_limits" else "high",
+                "source": "dsp",
+                "evidence_refs": ["receipt:filtered-resample"],
+                "listening_pass_id": report["listening_pass_id"],
+            },
+            "value": (
+                {"status": "unknown", "reason": "Explicitly undetermined limit."}
+                if cat == "undetermined_limits"
+                else {"status": "known", "value": idx, "unit": "score"}
+            ),
+        }
+        for idx, cat in enumerate(CANONICAL_TIER_CATEGORIES)
+    ]
+
+    override_map = {f"ns.{cat}": cat for cat in CANONICAL_TIER_CATEGORIES}
+    layer = agent_report_to_observation_layer(
+        report,
+        parent_ids=[GENESIS_ID],
+        created_at=T0,
+        listening_mode="signal-inspection-listening",
+        mode_role="primary",
+        media_ref="m0",
+        time_basis="media_sample",
+        sonic_register="machine_signal",
+        auditory_scales=["micro", "event"],
+        clock_domain="media_sample",
+        evidence_level="instrument_measured",
+        policy_layer_ids=[PRIOR_LAYER_ID],
+        must_include_undetermined=True,
+        tier_categories=override_map,
+        listener_role="dsp_inspector",
+        apparatus={
+            "name": "multires-dsp",
+            "substrate": "dsp_deterministic",
+            "known_blind_spots": ["below 20 Hz infrasound", "uncalibrated SPL"],
+        },
+    )
+    _assert_valid_auditum_layer(layer)
+    assert layer["time_basis"] == "media_sample"
+    assert layer["media_ref"] == "m0"
+    assert layer["listener"]["role"] == "dsp_inspector"
+    assert layer["sonic_register"] == "machine_signal"
+    assert layer["auditory_scales"] == ["micro", "event"]
+    assert layer["clock_domain"] == "media_sample"
+    assert layer["evidence_level"] == "instrument_measured"
+    assert layer["policy_layer_ids"] == [PRIOR_LAYER_ID]
+    assert layer["claim_permissions"] == {"heard_allowed": False, "must_include_undetermined": True}
+    assert layer["apparatus"]["substrate"] == "dsp_deterministic"
+    assert layer["apparatus"]["known_blind_spots"] == ["below 20 Hz infrasound", "uncalibrated SPL"]
+
+    emitted_categories = [tier["category"] for tier in layer["tiers"]]
+    assert emitted_categories == list(CANONICAL_TIER_CATEGORIES)
+
+    summary = observation_layer_to_akouo_summary(layer)
+    assert summary["sonic_register"] == "machine_signal"
+    assert summary["auditory_scales"] == ["micro", "event"]
+    assert summary["evidence_level"] == "instrument_measured"
+    assert summary["policy_layer_ids"] == [PRIOR_LAYER_ID]
+    assert len(summary["tier_categories"]) == 16
+    assert all(fs["tier_category"] in CANONICAL_TIER_CATEGORIES for fs in summary["feature_statuses"])
+
+    # Standalone report with only measured features + must_include_undetermined=True synthesizes undetermined_limits tier.
+    measured_only = _example_report()
+    layer_with_limits = agent_report_to_observation_layer(
+        measured_only,
+        parent_ids=[GENESIS_ID],
+        created_at=T0,
+        listening_mode="signal-inspection-listening",
+        must_include_undetermined=True,
+    )
+    _assert_valid_auditum_layer(layer_with_limits)
+    assert any(t["category"] == "undetermined_limits" for t in layer_with_limits["tiers"])
+    undet_tier = next(t for t in layer_with_limits["tiers"] if t["category"] == "undetermined_limits")
+    assert undet_tier["events"][0]["basis"] == "undetermined"
+    assert undet_tier["events"][0]["absence_reason"] == measured_only["limitations"][0]
+
+    # Fail-closed checks for draft3 fields.
+    with pytest.raises(ValueError, match="direct_perceptual"):
+        agent_report_to_observation_layer(
+            measured_only,
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            evidence_level="direct_perceptual",
+        )
+    with pytest.raises(ValueError, match="media_ref"):
+        agent_report_to_observation_layer(
+            measured_only,
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            time_basis="media_sample",
+        )
+    with pytest.raises(ValueError, match="sonic_register"):
+        agent_report_to_observation_layer(
+            measured_only,
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            sonic_register="invalid_register",
+        )
+    with pytest.raises(ValueError, match="auditory_scales"):
+        agent_report_to_observation_layer(
+            measured_only,
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            auditory_scales=["micro", "micro"],
+        )
+    with pytest.raises(ValueError, match="tier_categories"):
+        agent_report_to_observation_layer(
+            measured_only,
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            tier_categories={"fixture.audio": "not_a_category"},
+        )
+    with pytest.raises(ValueError, match="substrate"):
+        agent_report_to_observation_layer(
+            measured_only,
+            parent_ids=[GENESIS_ID],
+            created_at=T0,
+            apparatus={"substrate": "unknown_substrate"},
+        )
+
+
+@pytest.mark.parametrize(
+    "preset_name",
+    ["minimal", "research", "phantom-acoustics", "covenant", "swarm"],
+)
+def test_listening_profile_to_auditum_policy_all_presets_and_markdown(preset_name: str):
+    preset_dir = REPO_ROOT / "presets" / "listening-md" / preset_name
+    profile_path = preset_dir / "profile.json"
+    md_path = preset_dir / "LISTENING.md"
+    profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    raw_md = md_path.read_bytes()
+    prose = raw_md.decode("utf-8")
+
+    from_profile = listening_profile_to_auditum_policy(profile, schemas_dir=SCHEMAS_DIR)
+    from_profile_path = listening_profile_to_auditum_policy(profile_path, schemas_dir=SCHEMAS_DIR)
+    from_md = listening_profile_to_auditum_policy(raw_md, policy_id=profile["revision_ref"], schemas_dir=SCHEMAS_DIR)
+    from_md_path = listening_profile_to_auditum_policy(md_path, policy_id=profile["revision_ref"], schemas_dir=SCHEMAS_DIR)
+
+    assert from_profile == from_profile_path
+    assert from_md == from_md_path
+
+    for compiled in (from_profile, from_md):
+        pol = compiled["policy"]
+        _assert_valid_auditum_policy(pol)
+        assert pol["schema"] == "auditum.policy/1"
+        assert pol["policy_id"] == profile["revision_ref"]
+        assert pol["source_document_sha256"] == hashlib.sha256(raw_md).hexdigest()
+        assert compiled["source_document_sha256"] == pol["source_document_sha256"]
+        assert len(compiled["policy_profile_sha256"]) == 64
+
+        # Commitment spans match exact UTF-8 byte slices of LISTENING.md,
+        # and zero prose from those spans leaks into compiled policy JSON.
+        serialized = json.dumps(pol)
+        assert pol["commitment_spans"]
+        checked_prose_lines = 0
+        for span in pol["commitment_spans"]:
+            chunk = raw_md[span["start_byte"] : span["end_byte"]]
+            assert hashlib.sha256(chunk).hexdigest() == span["sha256"]
+            for line in chunk.decode("utf-8").splitlines():
+                stripped = line.strip()
+                if len(stripped) >= 28:
+                    assert stripped not in serialized
+                    checked_prose_lines += 1
+        assert checked_prose_lines > 0
+
+        auditum_mod = _load_auditum_module()
+        if auditum_mod is not None:
+            assert compiled["policy_profile_sha256"] == auditum_mod.policy_profile_sha256(pol)
+
+    # Covenant preset enforces bounded-disclosure (deny public audience).
+    if preset_name == "covenant":
+        assert from_profile["policy"]["constraints"]["redaction_policy"]["denied_audiences"] == ["public"]
+        assert from_md["policy"]["constraints"]["redaction_policy"]["denied_audiences"] == ["public"]
+        assert from_profile["policy"]["constraints"]["opacity_and_silence"]["require_attributed_refusal"] is True
+    if preset_name == "phantom-acoustics":
+        assert from_profile["policy"]["constraints"]["media_policy"]["forbid_audio_previews"] is True
+
+
+def test_listening_profile_to_auditum_policy_auditum_markdown_parity_and_rejections():
+    # Auditum-native YAML listening-controls-v1 fence matches auditum.compile_listening_markdown bit-for-bit!
+    yaml_md = (
+        "# Quiet River Covenant\n\n"
+        "Personal reflection outside the control fence stays hashed in commitment_spans.\n\n"
+        "```listening-controls-v1\n"
+        "policy_id: covenant:quiet-river-v1\n"
+        "policy_version: 1.0.0\n"
+        "listening_modes:\n"
+        "  allow: [signal-inspection-listening, ecological-posthuman-listening]\n"
+        "  deny: [voice-speech-listening]\n"
+        "claim_permissions:\n"
+        "  heard_allowed: false\n"
+        "  measured_allowed: true\n"
+        "  must_include_undetermined: true\n"
+        "forbidden_extractions: [speech_transcript, speaker_biometrics, inline_audio]\n"
+        "media_policy:\n"
+        "  retain_audio: false\n"
+        "  max_window_ms: 5000\n"
+        "  require_speech_free: true\n"
+        "feature_policy:\n"
+        "  max_reidentification_risk: low\n"
+        "  forbid_reconstructable_features: true\n"
+        "redaction_policy:\n"
+        "  denied_audiences: [public]\n"
+        "```\n\n"
+        "Trailing personal commitment outside fence.\n"
+    )
+    compiled = listening_profile_to_auditum_policy(yaml_md)
+    _assert_valid_auditum_policy(compiled["policy"])
+    assert compiled["policy_id"] == "covenant:quiet-river-v1"
+    assert compiled["policy"]["policy_version"] == "1.0.0"
+    assert len(compiled["policy"]["commitment_spans"]) == 2
+    assert "Personal reflection" not in json.dumps(compiled["policy"])
+    assert "Trailing personal commitment" not in json.dumps(compiled["policy"])
+
+    auditum_mod = _load_auditum_module()
+    if auditum_mod is not None:
+        native = auditum_mod.compile_listening_markdown(yaml_md)
+        assert compiled["policy"] == native["policy"]
+        assert compiled["policy_profile_sha256"] == native["policy_profile_sha256"]
+
+    # Custom AKOÚŌ retention.target deny controls compile to full Auditum constraints.
+    akouo_ret_md = (
+        "# Strict Field Covenant\n\n"
+        "```listening-controls-v1\n"
+        '{"grammar":"akouo/listening-controls/v1","controls":['
+        '{"control_id":"no-raw","gate":"retention","target":"retention.target","operator":"deny_values","values":["raw-audio","location","transcript","biometric","identity"],"required":true}'
+        "]}\n"
+        "```\n"
+    )
+    ret_compiled = listening_profile_to_auditum_policy(akouo_ret_md, policy_id="covenant:strict-field")
+    _assert_valid_auditum_policy(ret_compiled["policy"])
+    ret_c = ret_compiled["policy"]["constraints"]
+    assert set(ret_c["forbidden_extractions"]) == {
+        "inline_audio",
+        "exact_location",
+        "speech_transcript",
+        "speaker_biometrics",
+        "speaker_identity",
+    }
+    assert ret_c["feature_policy"]["forbid_reconstructable_features"] is True
+    assert set(ret_c["redaction_policy"]["isolate_categories"]) == {
+        "location",
+        "transcript",
+        "biometric",
+        "identity",
+    }
+
+    # Fail-closed rejections.
+    with pytest.raises(ValueError):
+        listening_profile_to_auditum_policy("   \n")
+    with pytest.raises(ValueError):
+        listening_profile_to_auditum_policy(b"hello\x00world")
+    with pytest.raises(ValueError, match="Unterminated"):
+        listening_profile_to_auditum_policy("# Unclosed\n```listening-controls-v1\n{}\n")
+    with pytest.raises(ValueError, match="Multiple"):
+        listening_profile_to_auditum_policy(
+            "```auditum-policy-v1\n{}\n```\n```listening-controls-v1\n{}\n```\n"
+        )
+    with pytest.raises(ValueError):
+        listening_profile_to_auditum_policy(
+            yaml_md,
+            constraints={"forbidden_extractions": ["not_a_valid_extraction"]},
+        )
+
+
+def test_route_decision_to_governance_layer_all_outcomes_and_agent_route():
+    # Real v0.9 accountable listening example route decision.
+    v09_example = json.loads(
+        (REPO_ROOT / "examples" / "v0.9-accountable-listening-example.json").read_text(encoding="utf-8")
+    )
+    example_decision = v09_example["listening_output"]["route_decisions"][0]
+    gov_example = route_decision_to_governance_layer(
+        example_decision,
+        parent_ids=[GENESIS_ID],
+        mode_chain=["corpus-listening", "critical-political-listening"],
+        policy_sha256="a" * 64,
+        policy_layer_id=PRIOR_LAYER_ID,
+        control_ids=["bounded-disclosure"],
+        rules_applied=["no-untyped-prose"],
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_layer(gov_example)
+    assert gov_example["schema"] == "auditum.layer/1"
+    assert gov_example["kind"] == "governance"
+    assert gov_example["subtype"] == "route_decision"
+    assert gov_example["authority"] == "listener-1"
+    assert gov_example["gate"] == "disclosure"
+    assert gov_example["outcome"] == "withhold"
+    assert gov_example["subject"] == example_decision["subject"]
+    assert gov_example["reason"] == example_decision["reason"]
+    assert gov_example["created_at"] == example_decision["decided_at"]
+    assert gov_example["content_included"] is False
+    assert gov_example["mode_chain"] == ["corpus-listening", "critical-political-listening"]
+    assert gov_example["policy_sha256"] == "a" * 64
+    assert gov_example["policy_layer_id"] == PRIOR_LAYER_ID
+    assert gov_example["control_ids"] == ["bounded-disclosure"]
+    assert gov_example["rules_applied"] == ["no-untyped-prose"]
+    assert gov_example["note"] == example_decision["note"]
+    assert gov_example["ext"][AKOUO_AUDITUM_PROFILE_ID]["decision_id"] == example_decision["id"]
+
+    # Every canonical outcome maps cleanly.
+    for outcome in ("proceed", "pause", "defer", "abstain", "refuse", "withhold", "forget", "do_not_act"):
+        dec = deepcopy(example_decision)
+        dec["id"] = f"decision:{outcome}"
+        dec["outcome"] = outcome
+        layer = route_decision_to_governance_layer(dec, parent_ids=[GENESIS_ID], schemas_dir=SCHEMAS_DIR)
+        _assert_valid_auditum_layer(layer)
+        assert layer["outcome"] == outcome
+        assert layer["content_included"] is False
+
+    # Passing a full akouo/agent-route/v0.1 result (including an abstained route!).
+    second_route, _ = _second_report_route_and_report()
+    abstained_route = deepcopy(second_route)
+    abstained_route["decision"]["outcome"] = "abstain"
+    abstained_route["decision"]["reason"] = "Requested measurement exceeds retained second-report evidence."
+    abstained_route["decision"]["decided_at"] = T1
+    gov_route = route_decision_to_governance_layer(
+        abstained_route,
+        parent_ids=[PRIOR_LAYER_ID],
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_layer(gov_route)
+    assert gov_route["outcome"] == "abstain"
+    assert gov_route["mode_chain"] == abstained_route["mode_chain"]
+    assert gov_route["claim_permissions"]["heard_allowed"] is False
+    assert gov_route["ext"][AKOUO_AUDITUM_PROFILE_ID]["route_contract"] == "akouo/agent-route/v0.1"
+    assert gov_route["ext"][AKOUO_AUDITUM_PROFILE_ID]["profile"] == "second_report"
+
+    # Fail-closed rejections.
+    with pytest.raises(ValueError, match="parent_ids"):
+        route_decision_to_governance_layer(example_decision, parent_ids=[])
+    with pytest.raises(ValueError, match="mode_chain"):
+        route_decision_to_governance_layer(
+            example_decision,
+            parent_ids=[GENESIS_ID],
+            mode_chain=["not-a-listening-mode"],
+        )
+    bad_dec = deepcopy(example_decision)
+    bad_dec["outcome"] = "silently_ignore"
+    with pytest.raises(ValueError, match="decision"):
+        route_decision_to_governance_layer(bad_dec, parent_ids=[GENESIS_ID])
+
+
+def test_ensemble_to_acoulogy_extension_plural_and_ear_swarm():
+    layer_a = "sha256:" + "a" * 64
+    layer_b = "sha256:" + "b" * 64
+    layer_c = "sha256:" + "c" * 64
+
+    plural = {
+        "id": "ensemble:plural-01",
+        "kind": "plural_listening",
+        "participant_ids": ["agent:signal", "agent:ecological"],
+        "listening_pass_ids": ["pass:signal-1", "pass:eco-1"],
+        "influence_edges": [],
+        "permissions_preserved": True,
+        "disagreements_preserved": True,
+        "dissolution_rule": "Dissolve after independent comparative archive pass.",
+    }
+    plural_ext = ensemble_to_acoulogy_extension(
+        plural,
+        pass_layer_ids={"pass:signal-1": layer_a, "pass:eco-1": layer_b},
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_acoulogy(plural_ext)
+    assert plural_ext["schema"] == "auditum.acoulogy/1"
+    assert plural_ext["ensemble"]["kind"] == "plural_listening"
+    assert plural_ext["ensemble"]["participant_layer_ids"] == [layer_a, layer_b]
+    assert "influence_edges" not in plural_ext["ensemble"]
+    assert plural_ext["ensemble"]["permissions_preserved"] is True
+    assert plural_ext["ensemble"]["disagreements_preserved"] is True
+
+    swarm = {
+        "id": "ensemble:swarm-01",
+        "kind": "ear_swarm",
+        "participant_ids": ["agent:signal", "agent:acoulogy", "agent:critical"],
+        "listening_pass_ids": ["pass:signal-1", "pass:acoulogy-2", "pass:critical-3"],
+        "influence_edges": [
+            {
+                "from_pass_id": "pass:signal-1",
+                "to_pass_id": "pass:acoulogy-2",
+                "effect": "Calibrated spectral aperture above 2 kHz before morphological reading.",
+            },
+            {
+                "from_pass_id": "pass:acoulogy-2",
+                "to_pass_id": "pass:critical-3",
+                "effect": "Critiqued causal overreach in acousmatic source reading.",
+            },
+        ],
+        "permissions_preserved": True,
+        "disagreements_preserved": True,
+        "dissolution_rule": "Dissolve after third corrective pass completes.",
+    }
+    swarm_ext = ensemble_to_acoulogy_extension(
+        swarm,
+        pass_layer_ids={
+            "pass:signal-1": layer_a,
+            "pass:acoulogy-2": layer_b,
+            "pass:critical-3": layer_c,
+        },
+        clocks=[{"clock_id": "clk-pcm", "domain": "media_sample", "rate_hz": 48000}],
+        apertures=[
+            {
+                "aperture_id": "ap-band",
+                "kind": "frequency_band",
+                "range_hz": [20, 8000],
+                "blind_spots": ["above 8 kHz"],
+            }
+        ],
+        mediations={
+            "transduction": "condenser capsule",
+            "encoding_compression": "16-bit PCM WAV",
+            "segmentation_windowing": "250 ms analysis window",
+            "representation_projection": "scalar spectral features",
+            "interface_playback": "none (headless DSP)",
+            "institutional_governance": "AKOÚŌ covenant boundary",
+        },
+        risks={
+            "causal_overreach": {"level": "medium", "note": "acousmatic clip"},
+            "vococentrism": {"level": "low"},
+            "anthropocentrism": {"level": "low"},
+            "false_consensus": {"level": "low"},
+            "reidentification_privacy": {"level": "low"},
+            "machinic_hallucination": {"level": "medium"},
+        },
+        morphology={"mass": "complex", "dynamic_profile": "sustained", "grain": "fine"},
+        figurative={"present": False},
+        ergo_auditory={"feedback_loop": False},
+        cross_scale_relations=[{"from_scale": "micro", "to_scale": "event", "relation": "aggregates_into"}],
+        human_projections=[
+            {
+                "kind": "spectrogram_tile",
+                "transform_description": "Log-frequency magnitude plot for human review.",
+                "losses": ["phase discarded"],
+            }
+        ],
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_acoulogy(swarm_ext)
+    assert swarm_ext["ensemble"]["kind"] == "ear_swarm"
+    assert swarm_ext["ensemble"]["participant_layer_ids"] == [layer_a, layer_b, layer_c]
+    edges = swarm_ext["ensemble"]["influence_edges"]
+    assert len(edges) == 2
+    assert edges[0]["from_layer_id"] == layer_a
+    assert edges[0]["to_layer_id"] == layer_b
+    assert edges[0]["relation"] == "calibrated_by"
+    assert edges[1]["from_layer_id"] == layer_b
+    assert edges[1]["to_layer_id"] == layer_c
+    assert edges[1]["relation"] == "critiqued_by"
+    assert swarm_ext["human_projections"][0]["not_direct_human_hearing"] is True
+
+    # Fail-closed rejections.
+    bad_swarm = deepcopy(swarm)
+    bad_swarm["influence_edges"] = []
+    with pytest.raises(ValueError, match="ensemble"):
+        ensemble_to_acoulogy_extension(
+            bad_swarm,
+            pass_layer_ids={"pass:signal-1": layer_a, "pass:acoulogy-2": layer_b, "pass:critical-3": layer_c},
+            schemas_dir=SCHEMAS_DIR,
+        )
+    with pytest.raises(ValueError, match="missing layer mapping"):
+        ensemble_to_acoulogy_extension(
+            plural,
+            pass_layer_ids={"pass:signal-1": layer_a},
+            schemas_dir=SCHEMAS_DIR,
+        )
+    with pytest.raises(ValueError, match="alias"):
+        ensemble_to_acoulogy_extension(
+            plural,
+            pass_layer_ids={"pass:signal-1": layer_a, "pass:eco-1": layer_a},
+            schemas_dir=SCHEMAS_DIR,
+        )
+    self_edge = deepcopy(swarm)
+    self_edge["influence_edges"] = [
+        {"from_pass_id": "pass:signal-1", "to_pass_id": "pass:signal-1", "effect": "loop"}
+    ]
+    with pytest.raises(ValueError, match="self-referencing"):
+        ensemble_to_acoulogy_extension(
+            self_edge,
+            pass_layer_ids={"pass:signal-1": layer_a, "pass:acoulogy-2": layer_b, "pass:critical-3": layer_c},
+            schemas_dir=SCHEMAS_DIR,
+        )
+    with pytest.raises(ValueError, match="range_hz"):
+        ensemble_to_acoulogy_extension(
+            plural,
+            pass_layer_ids={"pass:signal-1": layer_a, "pass:eco-1": layer_b},
+            apertures=[{"kind": "frequency_band", "range_hz": [8000, 20]}],
+            schemas_dir=SCHEMAS_DIR,
+        )
+
+
+def test_all_draft3_bridge_functions_standalone_without_auditum():
+    covenant_profile = json.loads(
+        (REPO_ROOT / "presets" / "listening-md" / "covenant" / "profile.json").read_text(encoding="utf-8")
+    )
+    covenant_md = (REPO_ROOT / "presets" / "listening-md" / "covenant" / "LISTENING.md").read_bytes()
+    v09_example = json.loads(
+        (REPO_ROOT / "examples" / "v0.9-accountable-listening-example.json").read_text(encoding="utf-8")
+    )
+    decision = v09_example["listening_output"]["route_decisions"][0]
+    swarm = {
+        "id": "ensemble:standalone-swarm",
+        "kind": "ear_swarm",
+        "participant_ids": ["agent:a", "agent:b"],
+        "listening_pass_ids": ["pass:a", "pass:b"],
+        "influence_edges": [
+            {"from_pass_id": "pass:a", "to_pass_id": "pass:b", "effect": "Routed to corrective ear."}
+        ],
+        "permissions_preserved": True,
+        "disagreements_preserved": True,
+        "dissolution_rule": "Dissolve after single pass.",
+    }
+    report = _example_report()
+
+    with patch.dict(
+        sys.modules,
+        {
+            "auditum": None,
+            "auditum.schema": None,
+            "auditum.errors": None,
+            "auditum.manifest": None,
+            "auditum.policy": None,
+            "auditum.jcs": None,
+        },
+    ):
+        frame = listening_mode_to_mode_frame("sovereign-listening", role="governance")
+        compiled_prof = listening_profile_to_auditum_policy(covenant_profile, schemas_dir=SCHEMAS_DIR)
+        compiled_md = listening_profile_to_auditum_policy(covenant_md, schemas_dir=SCHEMAS_DIR)
+        gov_layer = route_decision_to_governance_layer(
+            decision,
+            parent_ids=[GENESIS_ID],
+            policy_sha256=compiled_prof["source_document_sha256"],
+            schemas_dir=SCHEMAS_DIR,
+        )
+        acoulogy = ensemble_to_acoulogy_extension(
+            swarm,
+            pass_layer_ids={"pass:a": GENESIS_ID, "pass:b": PRIOR_LAYER_ID},
+            schemas_dir=SCHEMAS_DIR,
+        )
+        obs = agent_report_to_observation_layer(
+            report,
+            parent_ids=[PRIOR_LAYER_ID],
+            created_at=T1,
+            listening_mode="sovereign-listening",
+            mode_frame=frame,
+            listening_profile=covenant_profile,
+            policy_layer_ids=[GENESIS_ID],
+            must_include_undetermined=True,
+            acoulogy_ext=acoulogy,
+            schemas_dir=SCHEMAS_DIR,
+        )
+        summary = observation_layer_to_akouo_summary(obs)
+
+    assert compiled_prof["policy"]["schema"] == "auditum.policy/1"
+    assert compiled_md["source_document_sha256"] == compiled_prof["source_document_sha256"]
+    assert gov_layer["subtype"] == "route_decision"
+    assert acoulogy["ensemble"]["influence_edges"][0]["relation"] == "routed_to"
+    assert obs["mode_frame"]["family"] == "critical_evidentiary_sovereign"
+    assert obs["ext"][AUDITUM_ACOULOGY_PROFILE_ID] == acoulogy
+    assert summary["acoulogical_family"] == "critical_evidentiary_sovereign"
+    assert "undetermined_limits" in summary["tier_categories"].values()
+
+
+def test_end_to_end_draft3_all_seven_schemas_and_policy_verify(tmp_path: Path):
+    covenant_profile = json.loads(
+        (REPO_ROOT / "presets" / "listening-md" / "covenant" / "profile.json").read_text(encoding="utf-8")
+    )
+    compiled_policy = listening_profile_to_auditum_policy(covenant_profile, schemas_dir=SCHEMAS_DIR)
+    policy_doc = compiled_policy["policy"]
+    _assert_valid_auditum_policy(policy_doc)
+
+    auditum_mod = _load_auditum_module()
+    if auditum_mod is None:
+        # Isolated environment without optional auditum-py: verify standalone outputs.
+        assert compiled_policy["source_document_sha256"] == covenant_profile["document_sha256"]
+        assert policy_doc["constraints"]["redaction_policy"]["denied_audiences"] == ["public"]
+        return
+
+    assert auditum_mod.__version__ == "0.3.0"
+
+    # Confirm all 7 v1.0-draft3 schemas are present and loadable.
+    all_seven = ("manifest", "layer", "signature", "disclosure", "collection", "policy", "acoulogy")
+    for schema_name in all_seven:
+        assert _load_auditum_schema_validator(schema_name) is not None, f"Missing {schema_name}.schema.json"
+
+    wav = _make_wav(tmp_path / "draft3-tone.wav")
+    bundle_dir = tmp_path / "akouo-draft3.auditum.d"
+    _, _, genesis_id = auditum_mod.init_bundle(
+        bundle_dir,
+        subject="AKOÚŌ v0.14.0 / Auditum v1.0-draft3 full conformance encounter",
+        media_files=[("m0", wav, "wav", "audio/wav")],
+        profiles=["auditum.governance/1", AKOUO_AUDITUM_PROFILE_ID, AUDITUM_ACOULOGY_PROFILE_ID],
+        created_at=T0,
+    )
+
+    # 1. Governance policy_ref layer + Mode B self-contained policy_constraints disclosure (private audience).
+    policy_disclosure = {
+        "schema": "auditum.disclosure/1",
+        "audience": "private_research",
+        "category": "policy_constraints",
+        "payload": policy_doc,
+        "created_at": T0,
+    }
+    _assert_valid_auditum_schema("disclosure", policy_disclosure)
+
+    policy_layer = {
+        "schema": "auditum.layer/1",
+        "kind": "governance",
+        "subtype": "policy_ref",
+        "parent_ids": [genesis_id],
+        "created_at": T0,
+        "authority": "steward:akouo-test",
+        "policy_id": compiled_policy["policy_id"],
+        "policy_sha256": compiled_policy["source_document_sha256"],
+        "policy_profile_sha256": compiled_policy["policy_profile_sha256"],
+        "policy_grammar": policy_doc["source_grammar"],
+        "commitment_count": len(policy_doc["commitment_spans"]),
+        "content_included": False,
+    }
+    _assert_valid_auditum_layer(policy_layer)
+    signing_priv = None
+    if auditum_mod.has_crypto():
+        signing_priv, _ = auditum_mod.generate_ed25519_keypair()
+
+    policy_lid, _ = auditum_mod.append_layer(
+        bundle_dir,
+        policy_layer,
+        parent_ids=[genesis_id],
+        created_at=T0,
+        disclosures=[policy_disclosure],
+        signing_private_key=signing_priv,
+        signer_label="steward:akouo-test" if signing_priv is not None else None,
+        signature_purpose="governance" if signing_priv is not None else None,
+    )
+
+    # 2. First-order observation layer referencing ancestor policy_lid + covenant orientation_sha256.
+    first_report = _example_report()
+    first_report["listener_id"] = "agent:signal-inspector"
+    first_report["features"][0]["claim"]["time_range"] = {"start_s": 0.0, "end_s": 0.25}
+    obs1 = agent_report_to_observation_layer(
+        first_report,
+        parent_ids=[policy_lid],
+        created_at=T0,
+        listening_mode="signal-inspection-listening",
+        media_ref="m0",
+        time_basis="media_offset_ms",
+        listening_profile=covenant_profile,
+        policy_layer_ids=[policy_lid],
+        must_include_undetermined=True,
+        context_policy="independent",
+        apparatus={
+            "provider_id": "local",
+            "model_id": "fixture/signal-inspector",
+            "substrate": "dsp_deterministic",
+            "known_blind_spots": ["below 20 Hz infrasound"],
+        },
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_layer(obs1)
+    obs1_id, _ = auditum_mod.append_layer(bundle_dir, obs1, parent_ids=[policy_lid], created_at=T0)
+
+    # 3. Core governance route_decision layer (coded silence: withhold public disclosure).
+    v09_example = json.loads(
+        (REPO_ROOT / "examples" / "v0.9-accountable-listening-example.json").read_text(encoding="utf-8")
+    )
+    rd_layer = route_decision_to_governance_layer(
+        v09_example["listening_output"]["route_decisions"][0],
+        parent_ids=[obs1_id],
+        created_at=T1,
+        mode_chain=["signal-inspection-listening", "sovereign-listening"],
+        policy_sha256=compiled_policy["source_document_sha256"],
+        policy_layer_id=policy_lid,
+        control_ids=["bounded-disclosure"],
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_layer(rd_layer)
+    rd_id, _ = auditum_mod.append_layer(bundle_dir, rd_layer, parent_ids=[obs1_id], created_at=T1)
+
+    # 4. Second-order observation layer informed by obs1_id (forming a causal DAG chain obs1 -> rd -> obs2).
+    second_route, second_report = _second_report_route_and_report()
+    obs2 = agent_report_to_observation_layer(
+        second_report,
+        parent_ids=[rd_id],
+        created_at=T1,
+        listening_mode="memory-lineage-listening",
+        route=second_route,
+        listening_profile=covenant_profile,
+        policy_layer_ids=[policy_lid],
+        context_policy="informed",
+        context_layer_ids=[obs1_id],
+        report_of_layer_ids=[obs1_id],
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_layer(obs2)
+    obs2_id, _ = auditum_mod.append_layer(bundle_dir, obs2, parent_ids=[rd_id], created_at=T1)
+
+    # 5. Synthesis observation carrying Tier 2 auditum.acoulogy/1 ear_swarm with verified causal edge obs1 -> obs2.
+    ear_swarm = {
+        "id": "ensemble:draft3-swarm",
+        "kind": "ear_swarm",
+        "participant_ids": [first_report["listener_id"], second_report["listener_id"]],
+        "listening_pass_ids": [first_report["listening_pass_id"], second_report["listening_pass_id"]],
+        "influence_edges": [
+            {
+                "from_pass_id": first_report["listening_pass_id"],
+                "to_pass_id": second_report["listening_pass_id"],
+                "effect": "Informed second-order lineage reading after signal inspection.",
+            }
+        ],
+        "permissions_preserved": True,
+        "disagreements_preserved": True,
+        "dissolution_rule": "Dissolve after archival synthesis completes.",
+    }
+    acoulogy_ext = ensemble_to_acoulogy_extension(
+        ear_swarm,
+        pass_layer_ids={
+            first_report["listening_pass_id"]: obs1_id,
+            second_report["listening_pass_id"]: obs2_id,
+        },
+        clocks=[{"clock_id": "clk-wav", "domain": "media_sample", "rate_hz": 16000}],
+        human_projections=[
+            {
+                "kind": "textual_gloss",
+                "transform_description": "Structured text summary over signal and lineage observations.",
+            }
+        ],
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_acoulogy(acoulogy_ext)
+
+    synth_report = deepcopy(second_report)
+    synth_report["report_id"] = "report:draft3-swarm-synth"
+    synth_report["listening_pass_id"] = "pass:draft3-swarm-synth"
+    for feat in synth_report["features"]:
+        feat["claim"]["listening_pass_id"] = synth_report["listening_pass_id"]
+    obs3 = agent_report_to_observation_layer(
+        synth_report,
+        parent_ids=[obs2_id],
+        created_at=T2,
+        listening_mode="acoulogical-object-listening",
+        mode_role="comparative",
+        listening_profile=covenant_profile,
+        policy_layer_ids=[policy_lid],
+        context_policy="informed",
+        context_layer_ids=[obs1_id, obs2_id],
+        report_of_layer_ids=[obs1_id, obs2_id],
+        listener_type="ensemble",
+        must_include_undetermined=True,
+        acoulogy_ext=acoulogy_ext,
+        schemas_dir=SCHEMAS_DIR,
+    )
+    _assert_valid_auditum_layer(obs3)
+    obs3_id, _ = auditum_mod.append_layer(bundle_dir, obs3, parent_ids=[obs2_id], created_at=T2)
+
+    # Pack and verify live with Mode A external policy + Mode B embedded disclosure!
+    archive_path = tmp_path / "akouo-draft3.auditum"
+    auditum_mod.pack(bundle_dir, archive_path)
+    verification = auditum_mod.verify(archive_path, policies=[compiled_policy])
+    assert verification.ok, verification.errors
+    assert verification.layer_count == 6
+    assert verification.policy_conformance is not None
+    assert verification.policy_conformance["status"] == "conformant"
+    assert AKOUO_AUDITUM_PROFILE_ID in verification.manifest["profiles"]
+    assert AUDITUM_ACOULOGY_PROFILE_ID in verification.manifest["profiles"]
+    assert "auditum.governance/1" in verification.manifest["profiles"]
+
+    # Mode B verification without external policies arg also passes automatically!
+    mode_b_ver = auditum_mod.verify(archive_path)
+    assert mode_b_ver.ok, mode_b_ver.errors
+    assert mode_b_ver.policy_conformance is not None
+    assert mode_b_ver.policy_conformance["status"] == "conformant"
+
+    # Validate unpacked manifest, signatures (if crypto), disclosures, and a collection manifest against all 7 schemas.
+    _assert_valid_auditum_schema("manifest", verification.manifest)
+    unpacked = tmp_path / "unpacked-draft3.auditum.d"
+    auditum_mod.unpack(archive_path, unpacked)
+    for sig_file in (unpacked / "signatures").glob("*.sig.json") if (unpacked / "signatures").is_dir() else []:
+        _assert_valid_auditum_schema("signature", json.loads(sig_file.read_text(encoding="utf-8")))
+
+    collection_doc = {
+        "schema": "auditum.collection/1",
+        "collection_id": "col:akouo-draft3-test",
+        "collection_kind": "corpus",
+        "title": "AKOÚŌ v0.14.0 draft3 conformance collection",
+        "created_at": T2,
+        "orientation_sha256": compiled_policy["source_document_sha256"],
+        "policy_ref": {
+            "policy_id": compiled_policy["policy_id"],
+            "policy_sha256": compiled_policy["source_document_sha256"],
+            "policy_profile_sha256": compiled_policy["policy_profile_sha256"],
+            "content_included": False,
+        },
+        "members": [
+            {
+                "genesis_id": genesis_id,
+                "status": "present",
+                "head_ids": [obs3_id],
+            }
+        ],
+    }
+    _assert_valid_auditum_schema("collection", collection_doc)
+    auditum_mod.validate_collection(collection_doc)
+
+    # Negative live test 1: Covenant policy rejects a disclosure targeting denied audience "public"!
+    bad_pol_dir = tmp_path / "bad-public-disclosure.auditum.d"
+    _, _, bad_gid = auditum_mod.init_bundle(
+        bad_pol_dir,
+        subject="Violates bounded-disclosure covenant",
+        projection="full",
+        profiles=["auditum.governance/1"],
+        created_at=T0,
+    )
+    auditum_mod.append_layer(
+        bad_pol_dir,
+        {
+            "schema": "auditum.layer/1",
+            "kind": "governance",
+            "subtype": "policy_ref",
+            "parent_ids": [bad_gid],
+            "created_at": T0,
+            "authority": "steward:akouo-test",
+            "policy_id": compiled_policy["policy_id"],
+            "policy_sha256": compiled_policy["source_document_sha256"],
+            "policy_profile_sha256": compiled_policy["policy_profile_sha256"],
+            "content_included": False,
+        },
+        parent_ids=[bad_gid],
+        created_at=T0,
+        disclosures=[
+            {
+                "schema": "auditum.disclosure/1",
+                "audience": "public",
+                "category": "private_note",
+                "payload": {"note": "Disallowed under bounded-disclosure"},
+            }
+        ],
+    )
+    bad_ver = auditum_mod.verify(bad_pol_dir, policies=[compiled_policy])
+    assert bad_ver.ok is False
+    assert any(err.code == auditum_mod.AUDITUM_E_POLICY_VIOLATION for err in bad_ver.errors)
+
+    # Negative live test 2: Reversed ear_swarm causal edge (obs2 -> obs1) is rejected by auditum DAG check!
+    reversed_swarm = deepcopy(ear_swarm)
+    reversed_swarm["influence_edges"] = [
+        {
+            "from_pass_id": second_report["listening_pass_id"],
+            "to_pass_id": first_report["listening_pass_id"],
+            "effect": "Reversed acausal edge should be rejected.",
+        }
+    ]
+    reversed_ext = ensemble_to_acoulogy_extension(
+        reversed_swarm,
+        pass_layer_ids={
+            first_report["listening_pass_id"]: obs1_id,
+            second_report["listening_pass_id"]: obs2_id,
+        },
+        schemas_dir=SCHEMAS_DIR,
+    )
+    bad_obs = agent_report_to_observation_layer(
+        synth_report,
+        parent_ids=[obs3_id],
+        created_at=T2,
+        listening_mode="acoulogical-object-listening",
+        report_of_layer_ids=[obs1_id, obs2_id],
+        acoulogy_ext=reversed_ext,
+        schemas_dir=SCHEMAS_DIR,
+    )
+    with pytest.raises(auditum_mod.AuditumError) as exc_rev:
+        auditum_mod.append_layer(bundle_dir, bad_obs, parent_ids=[obs3_id], created_at=T2)
+    assert exc_rev.value.code == auditum_mod.AUDITUM_E_INVALID_LAYER
