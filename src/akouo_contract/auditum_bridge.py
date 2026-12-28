@@ -29,12 +29,51 @@ AUDITUM_LAYER_SCHEMA = "auditum.layer/1"
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _SHA256_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _REVISION_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$")
-_UNSAFE_REVISION_REF_RE = re.compile(
-    r"(?:^|[:._-])(?:file|https?|ftp|data|ws|wss|ssh|mailto|javascript):|"
-    r"(?:^|[:._-])(?:localhost|127\.0\.0\.1)(?:$|[:._-])|"
-    r"^[A-Za-z]:[^:]|"
-    r"(?:^|[:._-])cas:(?!sha256:[0-9a-f]{64}$)",
+_REVISION_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_DRIVE_LETTER_SEGMENT_RE = re.compile(r"(?:^|[^A-Za-z0-9])[A-Za-z]:")
+_DISALLOWED_URI_SCHEMES = frozenset({
+    "about",
+    "az",
+    "blob",
+    "chrome",
+    "content",
+    "data",
+    "file",
+    "ftp",
+    "ftps",
+    "git",
+    "gopher",
+    "gs",
+    "http",
+    "https",
+    "ipfs",
+    "ipns",
+    "javascript",
+    "ldap",
+    "ldaps",
+    "magnet",
+    "mailto",
+    "nfs",
+    "rsync",
+    "s3",
+    "scp",
+    "sftp",
+    "smb",
+    "ssh",
+    "svn",
+    "tel",
+    "telnet",
+    "view-source",
+    "ws",
+    "wss",
+})
+_UNSAFE_HOST_RE = re.compile(
+    r"(?:^|[:._-])(?:localhost|localdomain|internal|lan|home\.arpa)(?:$|[:._-])|"
+    r"(?:^|[^0-9])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:$|[^0-9])",
     re.IGNORECASE,
+)
+_SCHEME_HOSTNAME_RE = re.compile(
+    r"^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$"
 )
 _MEDIA_REF_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 _RFC3339_UTC_RE = re.compile(
@@ -133,11 +172,36 @@ def _check_revision_ref(value: Any, name: str) -> str:
         not isinstance(value, str)
         or not _REVISION_REF_RE.fullmatch(value)
         or ".." in value
-        or _UNSAFE_REVISION_REF_RE.search(value) is not None
+        or value.endswith(":")
+        or _DRIVE_LETTER_SEGMENT_RE.search(value) is not None
+        or _UNSAFE_HOST_RE.search(value) is not None
     ):
         raise ValueError(
             f"{name}: expected bounded opaque revision identifier without whitespace, paths, or URIs"
         )
+    segments = value.split(":")
+    for seg in segments:
+        if not _REVISION_SEGMENT_RE.fullmatch(seg):
+            raise ValueError(
+                f"{name}: expected bounded opaque revision identifier without empty or malformed segments"
+            )
+    for seg in segments[:-1]:
+        low = seg.lower()
+        if low in _DISALLOWED_URI_SCHEMES:
+            raise ValueError(f"{name}: URI or transport scheme {seg!r} is not permitted")
+        if low == "cas" and not re.fullmatch(r"cas:sha256:[0-9a-f]{64}", value):
+            raise ValueError(f"{name}: invalid cas digest identifier")
+    if (
+        _SCHEME_HOSTNAME_RE.fullmatch(value) is not None
+        and segments[0].lower() not in {"urn", "doi", "did"}
+    ):
+        raise ValueError(f"{name}: URI-like scheme/host identifier is not permitted")
+    try:
+        from auditum.manifest import unsafe_text as auditum_unsafe_text
+    except ImportError:
+        auditum_unsafe_text = None
+    if auditum_unsafe_text is not None and auditum_unsafe_text(value):
+        raise ValueError(f"{name}: rejected by Auditum unsafe_text policy")
     return value
 
 

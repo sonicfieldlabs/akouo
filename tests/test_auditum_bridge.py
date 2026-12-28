@@ -300,7 +300,12 @@ def test_standalone_without_auditum_installed():
     )
     with patch.dict(
         sys.modules,
-        {"auditum": None, "auditum.schema": None, "auditum.errors": None},
+        {
+            "auditum": None,
+            "auditum.schema": None,
+            "auditum.errors": None,
+            "auditum.manifest": None,
+        },
     ):
         orient = listening_profile_orientation(profile)
         layer = agent_report_to_observation_layer(
@@ -570,6 +575,10 @@ def test_listening_profile_orientation_and_zero_prose_leakage(preset_name: str):
     summary = observation_layer_to_akouo_summary(layer)
     assert summary["orientation_sha256"] == profile["document_sha256"]
     assert summary["listening_profile"] == orientation
+    auditum_mod = _load_auditum_module()
+    if auditum_mod is not None:
+        manifest_mod = importlib.import_module("auditum.manifest")
+        assert manifest_mod.unsafe_text(orientation["revision_ref"]) is False
 
 
 def test_known_vs_absent_feature_values_and_time_basis():
@@ -1044,10 +1053,14 @@ def test_orientation_identifier_rejects_prose_and_non_digest_profile_refs():
         "file:synthetic",
         "http:example.com",
         "https:example.com",
+        "sftp:example.org",
+        "custom:example.org",
         "akouo:localhost:v1",
         "akouo:127.0.0.1:v1",
         "akouo:..:v1",
+        "C:",
         "C:localfile",
+        "akouo:C:localfile",
         "cas:opaque",
         "user@host:v1",
     ):
