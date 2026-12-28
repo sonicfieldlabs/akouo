@@ -1038,6 +1038,42 @@ def test_orientation_identifier_rejects_prose_and_non_digest_profile_refs():
             schemas_dir=SCHEMAS_DIR,
         )
 
+    for bad_revision in (
+        "file:///synthetic/location",
+        "https://localhost/fake",
+        "file:synthetic",
+        "http:example.com",
+        "https:example.com",
+        "akouo:localhost:v1",
+        "akouo:127.0.0.1:v1",
+        "akouo:..:v1",
+        "C:localfile",
+        "cas:opaque",
+        "user@host:v1",
+    ):
+        bad_doc = create_document(
+            prose_bytes,
+            document_id="fixture:doc:unsafe-ref",
+            revision_ref=bad_revision,
+            representation_ref="fixture:repr:unsafe-ref",
+            artifact_ref="fixture:artifact:unsafe-ref",
+            authors=["fixture-author"],
+            authored_at=T0,
+            terms_ref="fixture:terms",
+            schemas_dir=SCHEMAS_DIR,
+        )
+        bad_profile = compile_profile(bad_doc, prose_bytes, schemas_dir=SCHEMAS_DIR)
+        with pytest.raises(ValueError, match="revision_ref"):
+            listening_profile_orientation(bad_profile, schemas_dir=SCHEMAS_DIR)
+        with pytest.raises(ValueError, match="revision_ref"):
+            agent_report_to_observation_layer(
+                _example_report(),
+                parent_ids=[GENESIS_ID],
+                created_at=T0,
+                listening_profile=bad_profile,
+                schemas_dir=SCHEMAS_DIR,
+            )
+
     valid_profile = json.loads(
         (REPO_ROOT / "presets" / "listening-md" / "minimal" / "profile.json").read_text(
             encoding="utf-8"

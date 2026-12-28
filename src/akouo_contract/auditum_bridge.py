@@ -28,7 +28,14 @@ AUDITUM_LAYER_SCHEMA = "auditum.layer/1"
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _SHA256_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-_REVISION_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._/@+-]{0,127}$")
+_REVISION_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$")
+_UNSAFE_REVISION_REF_RE = re.compile(
+    r"(?:^|[:._-])(?:file|https?|ftp|data|ws|wss|ssh|mailto|javascript):|"
+    r"(?:^|[:._-])(?:localhost|127\.0\.0\.1)(?:$|[:._-])|"
+    r"^[A-Za-z]:[^:]|"
+    r"(?:^|[:._-])cas:(?!sha256:[0-9a-f]{64}$)",
+    re.IGNORECASE,
+)
 _MEDIA_REF_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 _RFC3339_UTC_RE = re.compile(
     r"^(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"
@@ -122,9 +129,14 @@ def _check_profile_ref(value: Any, name: str) -> str:
 
 
 def _check_revision_ref(value: Any, name: str) -> str:
-    if not isinstance(value, str) or not _REVISION_REF_RE.fullmatch(value):
+    if (
+        not isinstance(value, str)
+        or not _REVISION_REF_RE.fullmatch(value)
+        or ".." in value
+        or _UNSAFE_REVISION_REF_RE.search(value) is not None
+    ):
         raise ValueError(
-            f"{name}: expected bounded opaque revision identifier without whitespace"
+            f"{name}: expected bounded opaque revision identifier without whitespace, paths, or URIs"
         )
     return value
 
