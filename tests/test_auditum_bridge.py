@@ -1788,6 +1788,135 @@ def test_listening_profile_to_auditum_policy_auditum_markdown_parity_and_rejecti
         )
 
 
+def _akouo_controls_md(title: str, controls: list[dict[str, object]]) -> str:
+    payload = json.dumps(
+        {"grammar": "akouo/listening-controls/v1", "controls": controls},
+        separators=(",", ":"),
+    )
+    return f"# {title}\n\n```listening-controls-v1\n{payload}\n```\n"
+
+
+def test_akouo_controls_intersect_audience_allowlists():
+    # Multiple required disclosure.destination allowlists must intersect, never union.
+    overlap_controls = [
+        {
+            "control_id": "allow-a",
+            "gate": "disclosure",
+            "target": "disclosure.destination",
+            "operator": "allow_values",
+            "values": ["public", "researchers", "archive"],
+            "required": True,
+        },
+        {
+            "control_id": "allow-b",
+            "gate": "disclosure",
+            "target": "disclosure.destination",
+            "operator": "allow_values",
+            "values": ["archive", "researchers", "partners"],
+            "required": True,
+        },
+    ]
+    overlap_fwd = listening_profile_to_auditum_policy(
+        _akouo_controls_md("Overlap", overlap_controls),
+        policy_id="covenant:allowlist-overlap",
+    )
+    overlap_rev = listening_profile_to_auditum_policy(
+        _akouo_controls_md("Overlap", list(reversed(overlap_controls))),
+        policy_id="covenant:allowlist-overlap",
+    )
+    _assert_valid_auditum_policy(overlap_fwd["policy"])
+    assert overlap_fwd["policy"]["constraints"]["redaction_policy"]["allowed_audiences"] == [
+        "archive",
+        "researchers",
+    ]
+    assert overlap_fwd["policy"]["constraints"] == overlap_rev["policy"]["constraints"]
+
+    # Disjoint allowlists must collapse to [] (deny-all), never omitted or unioned.
+    disjoint_controls = [
+        {
+            "control_id": "allow-public",
+            "gate": "disclosure",
+            "target": "disclosure.destination",
+            "operator": "allow_values",
+            "values": ["public"],
+            "required": True,
+        },
+        {
+            "control_id": "allow-archive",
+            "gate": "disclosure",
+            "target": "disclosure.destination",
+            "operator": "allow_values",
+            "values": ["archive"],
+            "required": True,
+        },
+    ]
+    disjoint = listening_profile_to_auditum_policy(
+        _akouo_controls_md("Disjoint", disjoint_controls),
+        policy_id="covenant:allowlist-disjoint",
+    )
+    _assert_valid_auditum_policy(disjoint["policy"])
+    assert disjoint["policy"]["constraints"]["redaction_policy"]["allowed_audiences"] == []
+
+    # Merging extra constraints also intersects allowlists rather than unioning them.
+    merged = listening_profile_to_auditum_policy(
+        _akouo_controls_md("Merged", overlap_controls),
+        policy_id="covenant:allowlist-merged",
+        constraints={
+            "redaction_policy": {"allowed_audiences": ["archive", "internal"]},
+            "media_policy": {"allowed_statuses": ["absent", "withheld", "ephemeral_local"]},
+        },
+    )
+    _assert_valid_auditum_policy(merged["policy"])
+    assert merged["policy"]["constraints"]["redaction_policy"]["allowed_audiences"] == ["archive"]
+
+
+def test_akouo_controls_intersect_audio_media_statuses_order_independently():
+    # Conflicting audio input/retention controls must intersect allowed_statuses deterministically
+    # regardless of control order (never widened to include ephemeral_local).
+    audio_controls = [
+        {
+            "control_id": "no-audio-input",
+            "gate": "input",
+            "target": "input.form",
+            "operator": "deny_values",
+            "values": ["audio"],
+            "required": True,
+        },
+        {
+            "control_id": "no-raw-retention",
+            "gate": "retention",
+            "target": "retention.target",
+            "operator": "deny_values",
+            "values": ["raw-audio", "transcript"],
+            "required": True,
+        },
+    ]
+    audio_fwd = listening_profile_to_auditum_policy(
+        _akouo_controls_md("Audio", audio_controls),
+        policy_id="covenant:audio-conflict",
+    )
+    audio_rev = listening_profile_to_auditum_policy(
+        _akouo_controls_md("Audio", list(reversed(audio_controls))),
+        policy_id="covenant:audio-conflict",
+    )
+    _assert_valid_auditum_policy(audio_fwd["policy"])
+    assert audio_fwd["policy"]["constraints"]["media_policy"]["allowed_statuses"] == [
+        "absent",
+        "withheld",
+    ]
+    assert audio_fwd["policy"]["constraints"]["feature_policy"]["forbid_reconstructable_features"] is True
+    assert audio_fwd["policy"]["constraints"] == audio_rev["policy"]["constraints"]
+
+    # Extra media_policy.allowed_statuses override also narrows by intersection.
+    audio_narrowed = listening_profile_to_auditum_policy(
+        _akouo_controls_md("Audio", audio_controls),
+        policy_id="covenant:audio-narrowed",
+        constraints={"media_policy": {"allowed_statuses": ["absent", "ephemeral_local"]}},
+    )
+    _assert_valid_auditum_policy(audio_narrowed["policy"])
+    assert audio_narrowed["policy"]["constraints"]["media_policy"]["allowed_statuses"] == ["absent"]
+
+
 def test_route_decision_to_governance_layer_all_outcomes_and_agent_route():
     # Real v0.9 accountable listening example route decision.
     v09_example = json.loads(

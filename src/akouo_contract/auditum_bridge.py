@@ -1571,11 +1571,19 @@ def _normalize_auditum_constraints(
     return (str(pid) if pid is not None else None), (str(pver) if pver is not None else None), constraints
 
 
+def _intersect_unique_sorted(current: list[str] | None, incoming: Sequence[str]) -> list[str]:
+    """Intersect string sets deterministically so control order cannot widen permissions."""
+    incoming_set = {str(item) for item in incoming}
+    if current is None:
+        return sorted(incoming_set)
+    return sorted(set(current) & incoming_set)
+
+
 def _compile_akouo_controls_to_constraints(controls: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Translate AKOÚŌ ``akouo/listening-controls/v1`` rules into ``auditum.policy/1`` constraints."""
     forbidden: list[str] = []
     denied_audiences: list[str] = []
-    allowed_audiences: list[str] = []
+    allowed_audiences: list[str] | None = None
     isolate_categories: list[str] = []
     allowed_media_statuses: list[str] | None = None
     forbid_audio_previews = False
@@ -1598,15 +1606,16 @@ def _compile_akouo_controls_to_constraints(controls: Sequence[Mapping[str, Any]]
                     _add_unique(denied_audiences, str(val))
                 require_attributed_refusal = True
             elif operator == "allow_values":
-                for val in values:
-                    _add_unique(allowed_audiences, str(val))
+                allowed_audiences = _intersect_unique_sorted(allowed_audiences, values)
                 require_attributed_refusal = True
         elif gate == "input" and target == "input.form":
             if (operator == "deny_values" and "audio" in values) or (
                 operator == "allow_values" and "audio" not in values
             ):
                 _add_unique(forbidden, "inline_audio")
-                allowed_media_statuses = ["withheld", "absent"]
+                allowed_media_statuses = _intersect_unique_sorted(
+                    allowed_media_statuses, ("withheld", "absent")
+                )
                 require_attributed_refusal = True
         elif gate == "output" and target == "output.form":
             if (operator == "deny_values" and "audio" in values) or (
@@ -1619,7 +1628,9 @@ def _compile_akouo_controls_to_constraints(controls: Sequence[Mapping[str, Any]]
                 low = str(raw_val).lower().replace("-", "_")
                 if low in ("audio", "raw_audio", "media", "inline_audio"):
                     _add_unique(forbidden, "inline_audio")
-                    allowed_media_statuses = ["ephemeral_local", "withheld", "absent"]
+                    allowed_media_statuses = _intersect_unique_sorted(
+                        allowed_media_statuses, ("ephemeral_local", "withheld", "absent")
+                    )
                     forbid_reconstructable_features = True
                 elif low in ("location", "exact_location"):
                     _add_unique(forbidden, "exact_location")
@@ -1638,7 +1649,7 @@ def _compile_akouo_controls_to_constraints(controls: Sequence[Mapping[str, Any]]
 
     constraints: dict[str, Any] = {}
     if forbidden:
-        constraints["forbidden_extractions"] = forbidden
+        constraints["forbidden_extractions"] = sorted(forbidden)
 
     media_policy: dict[str, Any] = {}
     if allowed_media_statuses is not None:
@@ -1653,11 +1664,11 @@ def _compile_akouo_controls_to_constraints(controls: Sequence[Mapping[str, Any]]
 
     redaction_policy: dict[str, Any] = {}
     if isolate_categories:
-        redaction_policy["isolate_categories"] = isolate_categories
-    if allowed_audiences:
+        redaction_policy["isolate_categories"] = sorted(isolate_categories)
+    if allowed_audiences is not None:
         redaction_policy["allowed_audiences"] = allowed_audiences
     if denied_audiences:
-        redaction_policy["denied_audiences"] = denied_audiences
+        redaction_policy["denied_audiences"] = sorted(denied_audiences)
     if redaction_policy:
         constraints["redaction_policy"] = redaction_policy
 
@@ -1675,11 +1686,17 @@ def _merge_constraints(base: dict[str, Any], extra: Mapping[str, Any]) -> dict[s
             sub = deepcopy(merged[key])
             for sk, sv in val.items():
                 if isinstance(sv, list) and isinstance(sub.get(sk), list):
-                    combined = list(sub[sk])
-                    for item in sv:
-                        if item not in combined:
-                            combined.append(deepcopy(item))
-                    sub[sk] = combined
+                    if (key, sk) in (
+                        ("redaction_policy", "allowed_audiences"),
+                        ("media_policy", "allowed_statuses"),
+                    ):
+                        sub[sk] = _intersect_unique_sorted(sub[sk], sv)
+                    else:
+                        combined = list(sub[sk])
+                        for item in sv:
+                            if item not in combined:
+                                combined.append(deepcopy(item))
+                        sub[sk] = combined
                 else:
                     sub[sk] = deepcopy(sv)
             merged[key] = sub
