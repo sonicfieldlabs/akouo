@@ -404,3 +404,28 @@ None grants model dispatch, DSP, storage or transmission authority. See
 ## Agent-native admission in v0.10
 
 The canonical mode is `agent-native-listening`. Route tags `agent-native`, `spectral_bundle`, `observation_series` and `simulated_field` select an opt-in DSP request, never additional authority. See [contracts](docs/agent-native-and-apertures.md). Existing modes and extended-spectrum requests remain valid.
+
+## Auditum Record (`.auditum`) Interoperability
+
+`akouo-contract` `0.14.0` exports an offline, zero-model-execution bridge to
+Auditum Record (`auditum/1` `v1.0-draft3`) under `org.sonicfieldlabs.akouo/1`:
+
+- `agent_report_to_observation_layer()` and `observation_layer_to_akouo_summary()`
+  project validated `akouo/agent-report/v0.1` reports to and from
+  `auditum.layer/1` `observation` layers while enforcing `heard_allowed: false`,
+  emitting structured `mode_frame` (`family`, `mode_id`, `role`, `skill_ref`)
+  across the 5 Acoulogical Families, `sonic_register`, `auditory_scales`,
+  `evidence_level`, and canonical `tiers[].category` labels (including
+  `undetermined_limits` when `must_include_undetermined` is active).
+- `listening_profile_to_auditum_policy()` compiles `akouo/listening-profile/v1`
+  profiles or `LISTENING.md` files into prose-free `auditum.policy/1` documents
+  (`source_document_sha256`, `commitment_spans[]`, `constraints`) with RFC 8785
+  JCS `policy_profile_sha256`.
+- `route_decision_to_governance_layer()` emits Core `governance`
+  (`subtype: "route_decision"`) layers for coded silence and gate decisions.
+- `ensemble_to_acoulogy_extension()` emits Tier 2 `auditum.acoulogy/1` payloads
+  preserving `plural_listening` vs. `ear_swarm` causal `influence_edges`.
+
+`auditum` remains optional at runtime: when present, emitted objects are also
+validated against its schemas; when absent, offline schema and invariant checks
+still run fail-closed.
